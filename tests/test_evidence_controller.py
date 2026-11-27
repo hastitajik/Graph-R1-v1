@@ -258,8 +258,9 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r["em"], 1.0)
         kinds = [s["action"] for s in r["steps"]]
         self.assertEqual(kinds[:2], ["FillGap", "FillGap"])
-        self.assertEqual(sum(k == "Verify" for k in kinds), 0 if r["certificate"]["r_struct"] == 1 and all(
-            v >= 2 for v in r["certificate"]["kappa"].values()) else kinds.count("Verify"))
+        # auditing a sole source is a certificate condition worth one unit of risk and costs no search, so it comes
+        # before the optional search for a second source (worth at most 1/n of a unit)
+        self.assertLessEqual(kinds.count("Verify"), 2)
         self.assertTrue(all(v >= 1 for v in r["certificate"]["kappa"].values()))
         self.assertLessEqual(r["searches"], 10)
         self.assertEqual(r["pathologies"].get("premature_confidence"), None)

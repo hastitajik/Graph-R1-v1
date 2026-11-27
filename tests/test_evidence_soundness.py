@@ -163,12 +163,21 @@ class LearnedStatistics(unittest.TestCase):
         self.assertLess(ep.p("Diversify"), 0.05)               # an optional action that never pays is dropped
 
     def test_challenge_can_be_chosen_with_default_weights(self):
-        W = Weights()
-        self.assertGreater(W.conflict, W.challenge)
-        self.assertGreater(W.challenge, W.fragile)
-        a = self.ep(W).price(controller.Action("Challenge", "o1", ["q1", "q2"], "counter", W.challenge,
-                                               "confirmation bias", limit=1))
+        ep = self.ep(Weights())
+        cert = audit(ep.state)
+        gain = ep.risk_gain("Challenge", "o1", cert)
+        a = ep.price(controller.Action("Challenge", "o1", ["q1", "q2"], "counter", gain, "confirmation bias", limit=1))
         self.assertGreater(a.vne, 0)
+
+    def test_gain_comes_from_risk_and_the_certificate_comes_first(self):
+        ep = self.ep(Weights())
+        cert = audit(ep.state)
+        self.assertEqual(ep.risk_gain("FillGap", "o1", cert), 1.0)
+        self.assertEqual(ep.risk_gain("Verify", "o1", cert), 1.0)
+        self.assertEqual(ep.risk_gain("Diversify", "o1", cert, own_conflict=True), 1.0)
+        # robustness and diversity of one obligation are worth less than one missing certificate condition
+        self.assertLess(ep.risk_gain("Diversify", "o1", cert), 1.0)
+        self.assertFalse(hasattr(Weights(), "gap"))
 
     def test_conflict_diversify_learns_separately(self):
         ep = self.ep(Weights(learn_p=True, seen={"Diversify": [0, 40]}))

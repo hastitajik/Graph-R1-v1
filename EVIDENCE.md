@@ -67,7 +67,7 @@ python3 -m unittest discover -s tests -t .
 ```
 
 Controller switches: `--disable Diversify,Verify`, `--learn-p` (carry p over the questions of the run; off by default because with `--concurrency > 1` it makes a run not bit-reproducible), `--risk-mode scalar`,
-`--no-det-compare`, `--answer-uncertified` (answer even without a certificate; the answer may come from the model memory), weights `--w-gap --w-conflict --w-fragile --w-c-search ...`.
+`--no-det-compare`, `--answer-uncertified` (answer even without a certificate; the answer may come from the model memory), costs and prior `--w-c-search --w-c-llm --w-prior-succ --w-prior-att` (the value of an action is derived from the expected risk reduction, there are no per-action weights).
 
 ## What the report shows
 
@@ -122,5 +122,6 @@ The method section for the paper is `paper/evidence_certificate.tex` (compiles s
 * Bridge was used in 6 questions and never helped. In 5 of the 6 no required fact was covered at the end (the first hop of the chain was not
   retrieved), which is a retrieval failure, not a controller decision. The summary prints how many questions without a certificate
   had nothing found, a partly found chain, or all facts found.
-* Challenge could not be chosen with the old weights (p * gain below the cost of two queries). It now sends one query,
-  has weight 0.4, and runs only after the obligation is audited and nothing is uncovered.
+* Challenge could not be chosen with the old hand-set weights (p * gain below the cost of two queries). The gain of every
+  action is now the expected risk reduction (one unit per missing certificate condition, at most 1/n of a unit for
+  robustness and diversity), Challenge sends one query and runs only after the obligation is audited and nothing is uncovered.

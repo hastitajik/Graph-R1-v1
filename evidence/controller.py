@@ -26,16 +26,19 @@ Actions
     Answer    certificate complete, VNE <= 0      (also the fall-back when nothing is worth buying)
 
 VNE
-    gain   = Weights.<tier> (x1 + number of blocked descendants for gap actions)
+    gain   = Risk(s) - Risk(s') if the action succeeds (Episode.risk_gain), no hand-set weight per action kind.
+             The unit is one missing condition of the certificate (an uncovered obligation, an unresolved
+             conflict, an unaudited critical cut, a confirmation-bias flag). Robustness (R) and provenance
+             diversity (D) are shared over all n required obligations, so improving them is worth at most 1/n of
+             a unit: the certificate always comes first.
     cost   = c_search * #queries + c_llm * #LLM-query calls
     p      = (successes + prior_succ) / (attempts + prior_att), per action kind; by default per question
              (reproducible). With --learn-p the counts are carried over the questions of the run, so an optional
              action that never pays (Diversify on a corpus with one article per fact) is dropped. FillGap and Verify
              never fall below the prior: a certificate needs them. A Diversify that resolves a tied conflict
              keeps its own counts. A step succeeds when the audit vector (C, R, D, -X) Pareto-improves.
-    The tier weights are hyper-parameters (Weights, all on the command line). They only fix an
-    ORDER of importance (gap > conflict > challenge > fragile > unverified); the Pareto test is
-    what decides whether a step made progress. Ablate them.
+    The only numbers left are the cost of a query and of an LLM call (the lambda * Cost of the task) and the
+    prior of p. The Pareto test on (C, R, D, -X) decides whether a step made progress.
 
 Reasoning-pathology monitor (flags go to the trace, the first three also act)
     retrieval_loop       `stall_limit` consecutive search steps with no new item and no Pareto gain
@@ -79,12 +82,6 @@ STOP_WORDS = {"the", "a", "an", "of", "is", "was", "were", "are", "be", "been", 
 
 @dataclass
 class Weights:
-    gap: float = 1.0          # an uncovered required obligation
-    conflict: float = 0.8     # an unresolved conflict
-    challenge: float = 0.4    # confirmation-bias challenge (no conflict known); stays between conflict and fragile
-                              # and large enough that p * gain exceeds the cost of one query (0.2 never did)
-    fragile: float = 0.3      # a single-source (kappa = 1) obligation
-    unverified: float = 0.15  # a critical cut not re-checked
     c_search: float = 0.05    # one retrieval query
     c_llm: float = 0.02       # one LLM call that writes queries
     prior_succ: float = 1.0   # pseudo-counts of the success probability: p0 = 1/4
@@ -263,6 +260,19 @@ class Episode:
             p = max(p, self.W.prior_succ / self.W.prior_att)
         return p
 
+    def risk_gain(self, kind, oid, cert, own_conflict=False):
+        """Risk(s) - Risk(s') if the action succeeds, in units of one missing certificate condition.
+        FillGap and Bridge cover an obligation, Verify audits a critical cut, resolving a conflict removes X,
+        and a confirmation-bias Challenge removes the monitor flag: one unit each. A Diversify of an unchallenged
+        single source only improves robustness (R) and provenance diversity (D); those are shares over the n
+        required obligations, so together they are worth at most 1/n of a unit."""
+        if kind != "Diversify" or own_conflict:
+            return 1.0
+        n = max(len(required_retrieve(self.state)), 1)
+        r_part = 1.0 if oid in cert.unaudited else 0.0     # a robust obligation gains no R
+        d_part = 1.0 if self.state.kappa_known(oid) < 2 else 0.0
+        return (r_part + d_part) / (2.0 * n)
+
     def price(self, a: Action):
         a.n_search = 0 if a.kind == "Verify" else min(a.limit or self.W.max_queries,
                                                       len(a.det) + (2 if a.llm_mode else 0))
@@ -323,13 +333,12 @@ class Episode:
 
     def propose(self, cert, flags):
         S, W = self.state, self.W
-        req_ids = S.required_ids()
+
         acts = []
         conflicted = set(cert.unresolved)
         for oid in required_retrieve(S):
             if oid in cert.uncovered:
-                blocked_n = len([d for d in S.descendants(oid) if d in req_ids])
-                gain = W.gap * (1 + blocked_n)
+                gain = self.risk_gain("FillGap", oid, cert)
                 if S.ready(oid):
                     if ("FillGap", oid) not in self.banned and oid not in self.dead:
                         det = fillgap_queries(S, oid)
@@ -347,7 +356,7 @@ class Episode:
 
             own_conflict = bool(set(S.own_vars(oid)) & conflicted)
             if oid in cert.unaudited and ("Verify", oid) not in self.banned:
-                acts.append(Action("Verify", oid, [], None, W.unverified, "single point of failure"))
+                acts.append(Action("Verify", oid, [], None, self.risk_gain("Verify", oid, cert), "single point of failure"))
             if oid in self.dead:
                 continue
             if (S.kappa_known(oid) < 2 or own_conflict) and ("Diversify", oid) not in self.banned:
@@ -356,7 +365,7 @@ class Episode:
                 if det or mode:
                     # one query: the full sentence with the value in it. A second source needs no more,
                     # and at two queries the cost would exceed p * gain for the default weights.
-                    acts.append(Action("Diversify", oid, det, mode, W.conflict if own_conflict else W.fragile,
+                    acts.append(Action("Diversify", oid, det, mode, self.risk_gain("Diversify", oid, cert, own_conflict),
                                        "tied conflict" if own_conflict else "single source", limit=1))
             # a confirmation-bias challenge looks for evidence against a candidate answer: it waits until nothing is
             # uncovered and the obligation is audited, so it never takes the place of a gap or a Verify
@@ -366,7 +375,7 @@ class Episode:
                 mode = "counter" if ("Challenge", oid, "counter") not in self.llm_used else None
                 if det or mode:
                     # one counter query, like Diversify: at two queries the cost exceeds p * gain, never chosen
-                    acts.append(Action("Challenge", oid, det, mode, W.conflict if own_conflict else W.challenge,
+                    acts.append(Action("Challenge", oid, det, mode, self.risk_gain("Challenge", oid, cert, own_conflict),
                                        "conflict" if own_conflict else "confirmation bias", limit=1))
         return [self.price(a) for a in acts if a.kind not in self.W.disabled]
 
@@ -779,7 +788,7 @@ async def main():
         ap.add_argument(f"--r-{f.replace('_', '-')}", type=float, default=getattr(d, f), help="step reward weight")
     ap.add_argument("--out", default="trace_ctrl.jsonl")
     ap.add_argument("--show", action="store_true")
-    for f in ("gap", "conflict", "challenge", "fragile", "unverified", "c_search", "c_llm", "prior_succ", "prior_att"):
+    for f in ("c_search", "c_llm", "prior_succ", "prior_att"):
         ap.add_argument(f"--w-{f.replace('_', '-')}", type=float, default=getattr(d, f))
     for f in ("stall_limit", "novelty_limit", "max_queries"):
         ap.add_argument(f"--{f.replace('_', '-')}", type=int, default=getattr(d, f))
@@ -790,8 +799,7 @@ async def main():
     state_mod.UNIT_MODE = args.unit
     W = replace(d, seen={}, alpha=args.r_alpha, beta=args.r_beta, gamma=args.r_gamma, lam_cost=args.r_lam_cost,
                 learn_p=args.learn_p, risk_mode=args.risk_mode, lam_x=args.lam_x, lam_r=args.lam_r, disabled=tuple(k for k in args.disable.split(",") if k),
-                **{f: getattr(args, f"w_{f}") for f in ("gap", "conflict", "challenge", "fragile", "unverified",
-                                                          "c_search", "c_llm", "prior_succ", "prior_att")},
+                **{f: getattr(args, f"w_{f}") for f in ("c_search", "c_llm", "prior_succ", "prior_att")},
                 **{f: getattr(args, f) for f in ("stall_limit", "novelty_limit", "max_queries")})
 
     recs = [json.loads(l) for l in open(args.obligations, encoding="utf-8")]
