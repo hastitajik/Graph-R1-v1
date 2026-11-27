@@ -88,7 +88,7 @@ def fmt(x):
     return "-" if x is None or x != x else f"{x:.3f}" if isinstance(x, float) else str(x)
 
 
-def report(runs, ref=None, rejected=False):
+def report(runs, ref=None, rejected=False, per_question=True):
     rows = [summarize(n, rs) for n, rs in runs.items()]
     out = ["# Results", "", "| system | n | EM | EM 95% CI | F1 | searches | LLM calls / turns |", "|---|---|---|---|---|---|---|"]
     for r in rows:
@@ -151,8 +151,10 @@ def report(runs, ref=None, rejected=False):
     if len({len(v) for v in runs.values()}) > 1:
         out += ["", "WARNING: the runs have different numbers of questions " +
                 str({k: len(v) for k, v in runs.items()}) + "; the per-question table is cut to the shortest."]
+    if not per_question:
+        return "\n".join(out)
     n = min(len(v) for v in runs.values())
-    keyed = {k: {r["question"]: r for r in v} for k, v in runs.items()}
+    keyed ={k: {r["question"]: r for r in v} for k, v in runs.items()}
     qs = [r["question"] for r in next(iter(runs.values()))][:n]
     out += ["", "## Per question (1 = exact match)", "", "| # | " + " | ".join(names) + " | question |",
             "|---|" + "---|" * len(names) + "---|"]
@@ -169,15 +171,16 @@ def report(runs, ref=None, rejected=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", action="append", required=True, metavar="NAME=TRACE.jsonl")
-    ap.add_argument("--out", default="")
+    ap.add_argument("--out", default="", help="optional: also write the text to this file (default: print only)")
     ap.add_argument("--ref", default="", help="run that the paired comparison uses as reference (default: the first)")
     ap.add_argument("--rejected", action="store_true", help="list the facts Verify rejected")
+    ap.add_argument("--per-question", action="store_true", help="also print one row per question (long)")
     args = ap.parse_args()
     runs = {}
     for spec in args.run:
         name, _, path = spec.partition("=")
         runs[name] = load(path)
-    text = report(runs, args.ref, args.rejected)
+    text = report(runs, args.ref, args.rejected, args.per_question)
     print(text)
     if args.out:
         open(args.out, "w", encoding="utf-8").write(text + "\n")

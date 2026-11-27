@@ -120,7 +120,7 @@ article and nothing was challenged, so Challenge is allowed for the weakest one;
 
 \paragraph{Stopping.} The loop ends when the certificate is complete and no action has $\VNE>0$ (\emph{certified}), when no action has $\VNE>0$ but the
 certificate is incomplete, when upstream hops are blocked, on a retrieval loop, or when the search budget (10 queries) or the step budget (12) is exhausted.
-An uncertified question is still answered (flagged) so that EM can be reported both ways; \texttt{--abstain-uncertified} refuses instead.
+An uncertified question receives no answer; \texttt{--answer-uncertified} answers it anyway (flagged), so that EM can also be reported without abstention.
 
 \begin{algorithm}[h]\caption{Evidence-certificate controller for one question}\small
 \begin{algorithmic}[1]

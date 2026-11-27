@@ -78,7 +78,7 @@ python3 -m evidence.pipeline --dataset datasets/2WikiMultiHopQA/raw/qa_test.json
     --out-dir runs/main
 ```
 
-Outputs in `runs/main/`: `report.md` (EM/F1, certificate tables, paired tests), `trace_<system>.jsonl`,
+Outputs in `runs/main/`: `trace_<system>.jsonl`,
 `graphs/` (support graph of each question).
 
 Tests (no GPU, no network): `python3 -m unittest discover -s tests -t .`

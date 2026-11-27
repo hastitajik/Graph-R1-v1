@@ -50,7 +50,7 @@ question
    Add `--exclude obligations_dev30.jsonl obligations_bonsai30.jsonl` to sample a held-out set that does not
    overlap the questions the guards were tuned on.
 
-Outputs in `--out-dir`: `obligations.jsonl`, `trace_<system>.jsonl`, `report.md`, `graphs/` (graphml, dot, png of the
+Outputs in `--out-dir`: `obligations.jsonl`, `trace_<system>.jsonl`, `graphs/` (graphml, dot, png of the
 evidence support graph of each question), one `log_<step>.txt` per step.
 
 ## Single steps
@@ -60,14 +60,14 @@ python3 -m evidence.provenance build
 python3 -m evidence.obligations --input <qa.json> --n 100 --out obligations.jsonl
 python3 -m evidence.controller --obligations obligations.jsonl --n 100 --search-url ... --api-base ... --model ...
 python3 -m evidence.baseline   --obligations obligations.jsonl --n 100 --short --search-url ... --api-base ... --model ...
-python3 -m evidence.compare --run controller=trace_ctrl.jsonl --run baseline=trace_base.jsonl --out report.md
+python3 -m evidence.compare --run controller=trace_ctrl.jsonl --run baseline=trace_base.jsonl      # printed to the terminal, no file
 python3 -m evidence.export_graph --trace trace_ctrl.jsonl --obligations obligations.jsonl --out graphs/
 python3 -m evidence.diag --trace trace_ctrl.jsonl      # why did a failed question fail: retrieval or mapping
 python3 -m unittest discover -s tests -t .
 ```
 
-Controller switches: `--disable Diversify,Verify`, `--no-learn-p` (p per question instead of carried over the run; with `--concurrency > 1` the learned p makes a run not bit-reproducible), `--risk-mode scalar`,
-`--no-det-compare`, `--abstain-uncertified`, weights `--w-gap --w-conflict --w-fragile --w-c-search ...`.
+Controller switches: `--disable Diversify,Verify`, `--learn-p` (carry p over the questions of the run; off by default because with `--concurrency > 1` it makes a run not bit-reproducible), `--risk-mode scalar`,
+`--no-det-compare`, `--answer-uncertified` (answer even without a certificate; the answer may come from the model memory), weights `--w-gap --w-conflict --w-fragile --w-c-search ...`.
 
 ## What the report shows
 
@@ -90,7 +90,7 @@ Numbers from different LLMs are not comparable; use one model for all systems of
 | VNE(a|s) = E[Risk(s) - Risk(s')] - Cost(a) | approximated: p (success rate per action kind, optionally learned across questions) times a hand-set gain per situation (uncovered obligation, conflict, single source, unverified cut) minus cost. The gains mirror the terms of the Risk but are not computed as an exact expected Risk difference | `Weights`, `Episode.price` |
 | Reasoning Pathology Monitor | retrieval loop, over-retrieval, confirmation bias, premature confidence, ungrounded answer. The ungrounded reasoning leap is checked on the final answer, not on every reasoning edge | `Episode.monitor`, `solve` |
 | STOP: core obligations covered, graph connected, no unresolved critical conflict, critical cuts audited, max VNE <= cost | done; model confidence is not used | `Episode.run`, `audit` |
-| Answer only with a certificate | the default answers anyway and flags the answer as uncertified, so that EM can be reported both ways; `--abstain-uncertified` refuses to answer, and `report.md` shows the selective EM | `solve`, `compare.py` |
+| Answer only with a certificate | by default no answer is requested from the LLM without a complete certificate (the trace field `abstained` is true), so nothing can come from the model memory; `--answer-uncertified` restores the old behaviour for analysis, and the comparison output shows the selective EM | `solve`, `compare.py` |
 | frozen retrieval (entity + hyperedge dual path, rank fusion) | untouched, used through `/search` | Graph-R1 |
 | comparison with the Graph-R1 agent loop | done, same LLM and API | `baseline.py` |
 | informed query (repair of a missed first hop) | when the plain queries of an obligation are used up: one blind paraphrase, then up to two LLM queries that read titles and openings of the passages retrieved so far | `controller.informed_queries`, `Episode.fillgap_mode` |

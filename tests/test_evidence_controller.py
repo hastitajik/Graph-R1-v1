@@ -348,6 +348,20 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r["answer"], "")
         self.assertEqual(llm.calls["answer"], 0)
 
+    async def test_default_is_no_answer_without_certificate(self):
+        # the option is absent from the arguments: the default must refuse, the model's memory is never used
+        a = args()
+        del a.abstain_uncertified
+        llm = FakeLLM()
+        rec = {"question": QUESTION, "gold": ["Mary Lee"], "obligations": json.loads(json.dumps(CHAIN))}
+        with mock.patch.object(controller, "retrieve_sync", lambda url, q: []), \
+                mock.patch.object(controller.asyncio, "sleep", mock.AsyncMock()):
+            r = await controller.solve(llm, a, prov(), rec)
+        self.assertFalse(r["certified"])
+        self.assertTrue(r["abstained"])
+        self.assertEqual(r["answer"], "")
+        self.assertEqual(llm.calls["answer"], 0)
+
     async def test_search_budget_is_a_hard_limit(self):
         log = []
         r, _ = await self.run_ep(FULL, log=log, max_searches=2)

@@ -8,7 +8,8 @@ Loop (one question):
     monitor  reasoning-pathology checks (below)
     propose  every applicable action, each with a gain, a cost and a success probability
     choose   the action with the best Value of Next Evidence, VNE = p * gain - cost
-    stop     no action with VNE > 0  ->  Answer (certified if the certificate is complete)
+    stop     no action with VNE > 0  ->  Answer, released only if the certificate is complete
+             (otherwise no answer is requested; --answer-uncertified overrides this)
 
 Actions
     FillGap   obligation uncovered and ready      search its fact (plain query; then compact form,
@@ -27,9 +28,9 @@ Actions
 VNE
     gain   = Weights.<tier> (x1 + number of blocked descendants for gap actions)
     cost   = c_search * #queries + c_llm * #LLM-query calls
-    p      = (successes + prior_succ) / (attempts + prior_att), per action kind; by default the counts are
-             carried over the questions of the run (--no-learn-p: per question), so an optional action that
-             never pays (Diversify on a corpus with one article per fact) is dropped. FillGap and Verify
+    p      = (successes + prior_succ) / (attempts + prior_att), per action kind; by default per question
+             (reproducible). With --learn-p the counts are carried over the questions of the run, so an optional
+             action that never pays (Diversify on a corpus with one article per fact) is dropped. FillGap and Verify
              never fall below the prior: a certificate needs them. A Diversify that resolves a tied conflict
              keeps its own counts. A step succeeds when the audit vector (C, R, D, -X) Pareto-improves.
     The tier weights are hyper-parameters (Weights, all on the command line). They only fix an
@@ -561,7 +562,10 @@ async def solve(client, args, prov, rec, W=None):
 
     gold = rec.get("gold") or []
     uncovered = list(cert.uncovered)
-    abstained = bool(getattr(args, "abstain_uncertified", False)) and not cert.complete
+    # An answer is released only with a complete certificate (default). Without one, no answer is requested from the
+    # LLM at all, so nothing can come from the model's memory. --answer-uncertified restores the old behaviour.
+    refuse = bool(getattr(args, "abstain_uncertified", True))
+    abstained = refuse and not cert.complete
     if abstained:
         ans, ans_err = "", None
     else:
@@ -576,6 +580,11 @@ async def solve(client, args, prov, rec, W=None):
     em, f1 = em_f1(ans, gold)
     grounded, why, basis = grounding(state, ans, rec["question"], derived)
     certified = cert.complete and (grounded or abstained)
+    unverified = ""
+    if refuse and ans and not certified:
+        # the certificate is complete but the answer is not backed by it: keep the text for diagnosis, release nothing
+        unverified, ans, abstained = ans, "", True
+        em, f1 = em_f1(ans, gold)
     cert_d = cert.to_dict()
     cert_d["risk"] = round(risk(cert.vector, W.lam_x, W.lam_r), 4)
     if cert.complete and not certified:
@@ -595,7 +604,7 @@ async def solve(client, args, prov, rec, W=None):
 
     vals = state.all_values()
     return {
-        "answer": ans, "answer_llm": ans_llm, "derived": derived, "answer_error": ans_err, "em": em, "f1": f1,
+        "answer": ans, "answer_unverified": unverified, "answer_llm": ans_llm, "derived": derived, "answer_error": ans_err, "em": em, "f1": f1,
         "question": rec["question"], "gold": gold, "coverage": cert.coverage, "stop": stop,
         "certified": certified, "certificate": cert_d, "abstained": abstained,
         "answer_basis": basis if certified or grounded else None,
@@ -633,22 +642,49 @@ def show(r):
     print(f"  pathologies={r['pathologies']} searches={r['searches']} llm={r['llm_calls']} bindings={r['bindings']}")
 
 
-def compact(i, r):
-    tag = "CERT" if r["certified"] else ("ABSTAIN" if r["abstained"] else "UNCERT")
-    print(f"[{i}] {tag} stop={r['stop']} EM={r['em']:.0f} s={r['searches']} llm={r['llm_calls']} "
-          f"ans='{r['answer'][:30]}' gold={[str(g)[:20] for g in (r['gold'] or [])[:2]]} | {r['question'][:60]}")
+STOP_TEXT = {
+    "certified": "certificate complete",
+    "no_positive_vne": "no useful action left, certificate incomplete",
+    "blocked": "an obligation is blocked, nothing to search",
+    "stalled": "retrieval loop detected, stopped searching",
+    "budget": "search budget used up",
+    "max_steps": "step limit reached",
+    "ungrounded": "certificate complete but the answer is not backed by it",
+}
+
+
+def compact(i, n, r):
+    """One line per question: status, correctness, answer vs gold, effort."""
+    if r["certified"]:
+        status = "CERTIFIED  "
+    elif r["abstained"]:
+        status = "NO ANSWER  "
+    else:
+        status = "UNCERTIFIED"
+    gold = [str(g)[:25] for g in (r["gold"] or [])[:2]]
+    verdict = "correct" if r["em"] >= 1 else "wrong  "
+    print(f"[{i + 1:3d}/{n}] {status} {verdict} | answer: {r['answer'][:30] or '-'} | gold: {gold} | "
+          f"searches {r['searches']}, llm {r['llm_calls']} | {r['question'][:70]}", flush=True)
 
 
 def summary(rs, model):
     avg = lambda xs, k: (sum(x[k] for x in xs) / len(xs)) if xs else float("nan")
     cert = [r for r in rs if r["certified"]]
     unc = [r for r in rs if not r["certified"]]
-    print(f"\n==== {len(rs)} questions | model={model}")
-    print(f"EM={avg(rs, 'em'):.3f} F1={avg(rs, 'f1'):.3f} | avg searches={avg(rs, 'searches'):.1f} "
-          f"avg LLM calls={avg(rs, 'llm_calls'):.1f}")
-    print(f"certified: {len(cert)}/{len(rs)}  EM={avg(cert, 'em'):.3f}  |  not certified: {len(unc)}  EM={avg(unc, 'em'):.3f}"
-          f"  (abstained {sum(r['abstained'] for r in unc)})")
-    print("stop reasons:", dict(Counter(r["stop"] for r in rs)))
+    n = len(rs)
+    print("\n" + "=" * 78)
+    print(f"RESULT: {n} questions | model={model}")
+    print("=" * 78)
+    print(f"Certified (answer released):  {len(cert)}/{n} ({len(cert) / max(n, 1):.0%}); "
+          f"correct among them: {sum(r['em'] for r in cert):.0f}/{len(cert)} ({avg(cert, 'em'):.1%})")
+    print(f"Not certified:                {len(unc)}/{n}; answered anyway: {sum(1 for r in unc if not r['abstained'])}, "
+          f"no answer given: {sum(r['abstained'] for r in unc)}")
+    print(f"EM={avg(rs, 'em'):.3f} F1={avg(rs, 'f1'):.3f} (a question without an answer counts as wrong) | "
+          f"avg searches={avg(rs, 'searches'):.1f} avg LLM calls={avg(rs, 'llm_calls'):.1f}")
+    print("\nWhy the loop stopped:")
+    for k, v in Counter(r["stop"] for r in rs).most_common():
+        print(f"  {v:4d}  {k}: {STOP_TEXT.get(k, k)}")
+    print("\nStatistics of the run:")
     acts = Counter()
     succ = Counter()
     for r in rs:
@@ -697,14 +733,15 @@ async def main():
     ap.add_argument("--search-url", default=SEARCH_URL, help="Graph-R1 /search API (or EVIDENCE_SEARCH_URL)")
     ap.add_argument("--api-base", default=LLM_BASE_URL, help="LLM server (or EVIDENCE_LLM_BASE_URL)")
     ap.add_argument("--model", default=LLM_MODEL, help="LLM name (or EVIDENCE_LLM_MODEL)")
-    ap.add_argument("--abstain-uncertified", action="store_true",
-                    help="empty answer when the certificate is not complete (default: answer anyway, flagged)")
+    ap.add_argument("--answer-uncertified", dest="abstain_uncertified", action="store_false",
+                    help="answer even when the certificate is not complete, flagged as uncertified; the answer may then "
+                         "come from the model's memory (default: no answer without a complete certificate)")
     ap.add_argument("--no-det-compare", dest="det_compare", action="store_false",
                     help="let the LLM answer date-comparison questions (default: compute them from the certified dates)")
-    ap.add_argument("--no-learn-p", dest="learn_p", action="store_false",
-                    help="estimate p per question only (default: the success counts of each optional action are "
-                         "carried over to the next questions of the run, so an action that never pays is dropped; "
-                         "with --concurrency > 1 the order of those updates, and so the run, is not bit-reproducible)")
+    ap.add_argument("--learn-p", dest="learn_p", action="store_true",
+                    help="carry the success counts of each optional action over to the next questions of the run, so "
+                         "an action that never pays is dropped (default: p is estimated per question, which makes the "
+                         "run reproducible; with --concurrency > 1 the order of those updates is not)")
     ap.add_argument("--disable", default="", help="comma list of action kinds to switch off, e.g. Diversify,Verify")
     ap.add_argument("--risk-mode", choices=("pareto", "scalar"), default="pareto",
                     help="how a step is judged: Pareto vector (default) or the scalar Risk of the plan")
@@ -758,15 +795,20 @@ async def main():
                            "conflicts": {}, "n_items": 0, "obligations": []}
 
     results = {}
+    shown = 0
+    print(f"running {len(recs)} questions, up to {args.max_searches} searches each; one line per question, in order",
+          flush=True)
     with open(args.out, "w", encoding="utf-8") as f:
         for fut in asyncio.as_completed([asyncio.create_task(one(i, r)) for i, r in enumerate(recs)]):
             i, r = await fut
             results[i] = r
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
             f.flush()
-            if args.show:
-                show(r)
-            compact(i, r)
+            while shown in results:      # print in question order, as soon as all earlier questions are done
+                if args.show:
+                    show(results[shown])
+                compact(shown, len(recs), results[shown])
+                shown += 1
     summary([results[i] for i in sorted(results)], args.model)
 
 
