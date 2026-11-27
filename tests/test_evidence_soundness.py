@@ -162,6 +162,14 @@ class LearnedStatistics(unittest.TestCase):
         self.assertAlmostEqual(ep.p("Verify"), 0.25)
         self.assertLess(ep.p("Diversify"), 0.05)               # an optional action that never pays is dropped
 
+    def test_challenge_can_be_chosen_with_default_weights(self):
+        W = Weights()
+        self.assertGreater(W.conflict, W.challenge)
+        self.assertGreater(W.challenge, W.fragile)
+        a = self.ep(W).price(controller.Action("Challenge", "o1", ["q1", "q2"], "counter", W.challenge,
+                                               "confirmation bias", limit=1))
+        self.assertGreater(a.vne, 0)
+
     def test_conflict_diversify_learns_separately(self):
         ep = self.ep(Weights(learn_p=True, seen={"Diversify": [0, 40]}))
         a = controller.Action("Diversify", "o1", [], None, 0.8, "tied conflict")

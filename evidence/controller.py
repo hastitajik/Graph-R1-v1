@@ -81,7 +81,8 @@ STOP_WORDS = {"the", "a", "an", "of", "is", "was", "were", "are", "be", "been", 
 class Weights:
     gap: float = 1.0          # an uncovered required obligation
     conflict: float = 0.8     # an unresolved conflict
-    challenge: float = 0.2    # confirmation-bias challenge (no conflict known)
+    challenge: float = 0.4    # confirmation-bias challenge (no conflict known); stays between conflict and fragile
+                              # and large enough that p * gain exceeds the cost of one query (0.2 never did)
     fragile: float = 0.3      # a single-source (kappa = 1) obligation
     unverified: float = 0.15  # a critical cut not re-checked
     c_search: float = 0.05    # one retrieval query
@@ -357,12 +358,16 @@ class Episode:
                     # and at two queries the cost would exceed p * gain for the default weights.
                     acts.append(Action("Diversify", oid, det, mode, W.conflict if own_conflict else W.fragile,
                                        "tied conflict" if own_conflict else "single source", limit=1))
-            if (own_conflict or oid in flags["confirmation_bias"]) and ("Challenge", oid) not in self.banned:
+            # a confirmation-bias challenge looks for evidence against a candidate answer: it waits until nothing is
+            # uncovered and the obligation is audited, so it never takes the place of a gap or a Verify
+            ready = not cert.uncovered and oid not in cert.unaudited
+            if (own_conflict or (oid in flags["confirmation_bias"] and ready)) and ("Challenge", oid) not in self.banned:
                 det = challenge_queries(S, oid)
                 mode = "counter" if ("Challenge", oid, "counter") not in self.llm_used else None
                 if det or mode:
+                    # one counter query, like Diversify: at two queries the cost exceeds p * gain, never chosen
                     acts.append(Action("Challenge", oid, det, mode, W.conflict if own_conflict else W.challenge,
-                                       "conflict" if own_conflict else "confirmation bias"))
+                                       "conflict" if own_conflict else "confirmation bias", limit=1))
         return [self.price(a) for a in acts if a.kind not in self.W.disabled]
 
     # ---- execution
@@ -691,6 +696,11 @@ def summary(rs, model):
         for k, v in r["action_stats"].items():
             acts[k] += v["attempts"]
             succ[k] += v["success"]
+    cov = [o for r in rs for o in r.get("obligations", []) if o["kind"] == "retrieve" and o["covered"]]
+    if cov:
+        one = sum(1 for o in cov if o["kappa"] < 2)
+        print(f"covered retrieval obligations with a single independent source: {one}/{len(cov)} ({one / len(cov):.0%});"
+              " when this is high the corpus has one article per fact and Diversify cannot succeed")
     print("actions (success/attempts):", {k: f"{succ[k]}/{acts[k]}" for k in acts})
     print("questions flagged by the monitor:", dict(sum((Counter(r["pathologies"]) for r in rs), Counter())))
     rew = {}
