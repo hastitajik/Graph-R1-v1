@@ -689,6 +689,16 @@ def summary(rs, model):
     print("\nWhy the loop stopped:")
     for k, v in Counter(r["stop"] for r in rs).most_common():
         print(f"  {v:4d}  {k}: {STOP_TEXT.get(k, k)}")
+    if unc:
+        none = [r for r in unc if (r.get("coverage") or 0) <= 0]
+        full = [r for r in unc if (r.get("coverage") or 0) >= 1]
+        part = len(unc) - len(none) - len(full)
+        print(f"\nQuestions without a certificate: {len(unc)}")
+        print(f"  {len(none):4d}  nothing found for any required fact (the first hop was not retrieved)")
+        print(f"  {part:4d}  the chain is only partly found")
+        print(f"  {len(full):4d}  every fact found, but the certificate was refused (answer not backed or cut not audited)")
+        print("  Whether the missing facts exist in the corpus at all is not decided here; "
+              "python3 -m evidence.diag separates retrieval misses from missing evidence.")
     print("\nStatistics of the run:")
     acts = Counter()
     succ = Counter()
@@ -702,6 +712,12 @@ def summary(rs, model):
         print(f"covered retrieval obligations with a single independent source: {one}/{len(cov)} ({one / len(cov):.0%});"
               " when this is high the corpus has one article per fact and Diversify cannot succeed")
     print("actions (success/attempts):", {k: f"{succ[k]}/{acts[k]}" for k in acts})
+    for kind in ("Bridge", "Challenge", "Diversify"):
+        if kind in acts and succ[kind] == 0:
+            ran = [r for r in rs if any(s["action"] == kind for s in r["steps"])]
+            dead = sum(1 for r in ran if (r.get("coverage") or 0) <= 0)
+            print(f"  {kind}: {acts[kind]} attempt(s) in {len(ran)} question(s), none improved the evidence; "
+                  f"in {dead} of those questions no required fact was covered at the end")
     print("questions flagged by the monitor:", dict(sum((Counter(r["pathologies"]) for r in rs), Counter())))
     rew = {}
     for r in rs:

@@ -114,3 +114,13 @@ The method section for the paper is `paper/evidence_certificate.tex` (compiles s
   with the same name; the final comparison is computed only for dates, other derive steps are an LLM step.
 - Independent second sources are rare in 2WikiMultiHopQA (a fact lives in one article), so D stays near 0 there.
 - A first-hop miss is only repaired when the informed queries find the right title; if the corpus never returns it, the question stays uncertified.
+
+## Measured limits of the optional actions (2WikiMultiHopQA, 100 questions)
+
+* Diversify needs a second independent article for a fact. In the final run 187 of 194 covered retrieval obligations
+  (96%) had a single source: the corpus has one article per fact, so Diversify cannot succeed. The summary prints this share.
+* Bridge was used in 6 questions and never helped. In 5 of the 6 no required fact was covered at the end (the first hop of the chain was not
+  retrieved), which is a retrieval failure, not a controller decision. The summary prints how many questions without a certificate
+  had nothing found, a partly found chain, or all facts found.
+* Challenge could not be chosen with the old weights (p * gain below the cost of two queries). It now sends one query,
+  has weight 0.4, and runs only after the obligation is audited and nothing is uncovered.
