@@ -54,10 +54,9 @@ Reasoning-pathology monitor (flags go to the trace; the first four also act)
     ungrounded_leap      a reasoning edge that no passage of G_E supports: a covered obligation whose upstream hop
                          has no evidence, or a support edge that Verify found unsupported by its own passage
                          -> the edge is removed from G_E and the gap is reopened
-    premature_confidence the model is ready to answer while some required obligation has kappa = 0. Without a
-                         certificate no answer is requested, so this is measured only with --probe-uncertified: the
-                         model is asked once, the answer is never released, and the flag counts the questions
-                         where it would have answered anyway
+    premature_confidence the model's answer stays the same for two rounds in a row while some required obligation
+                         has kappa = 0. Without a certificate no answer is released, so this is measured only with
+                         --probe-uncertified (one extra LLM call per such round); the probe answer is never released
     ungrounded_answer    the answer of a retrieve-type question appears in none of the evidence
 
 Run (from the project root):
@@ -279,6 +278,7 @@ class Episode:
         self.flags_seen = Counter()
         self.GE = EvidenceGraph()     # persistent G_E, updated after every step
         self.leaps = set()            # support edges that Verify found unsupported by their own passage
+        self.answers = []             # probe answers of the rounds in which some obligation had kappa = 0
 
     def certify(self):
         """Bring G_E up to date and audit it. Returns (certificate, Delta G_E)."""
@@ -354,6 +354,19 @@ class Episode:
             if flags[k]:
                 self.flags_seen[k] = 1   # a question is flagged once, however many steps it stays true
         return flags
+
+    async def probe_round(self, cert, flags):
+        """Premature confidence (spec): the answer stays the same for several rounds although some required
+        obligation still has kappa = 0. Measured only with --probe-uncertified (one extra LLM call per such round);
+        the probe answer is never released."""
+        if not getattr(self.args, "probe_uncertified", False) or not cert.uncovered:
+            return
+        ans, _ = await answer_question(self.client, self.args.model, self.state, self.question)
+        self.n_llm += 1
+        self.answers.append(norm(ans))
+        if len(self.answers) >= 2 and self.answers[-1] == self.answers[-2] and self.answers[-1] not in ("", "notfound"):
+            flags["premature_confidence"] = True
+            self.flags_seen["premature_confidence"] = 1
 
     def fillgap_mode(self, oid):
         """Next LLM help for an obligation whose plain queries are used up: one blind paraphrase, then up to
@@ -542,6 +555,7 @@ class Episode:
             await self.sweep()
             cert, _ = self.certify()
             flags = self.monitor(cert)
+            await self.probe_round(cert, flags)
             if flags["retrieval_loop"]:
                 stop = "stalled"
                 break
@@ -664,8 +678,6 @@ async def solve(client, args, prov, rec, W=None):
         # The probe is a measurement only; its answer is never released.
         probe, _ = await answer_question(client, args.model, state, rec["question"])
         ep.n_llm += 1
-        if norm(probe) not in ("", "notfound"):
-            pathologies["premature_confidence"] = 1
     if derived and norm(ans_llm) != norm(derived["answer"]):
         pathologies["derive_mismatch"] = 1   # the LLM's comparison disagreed with the computed one
     if uncovered and ans:
