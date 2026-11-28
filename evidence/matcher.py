@@ -24,6 +24,11 @@ passage EXPLICITLY states that fact. Use only the passage, never outside knowled
 If it does, return the value of every ?variable in the obligation exactly as written in \
 the passage, and copy a short quote (the exact words) that states the fact.
 Skip passages that merely mention the entity without stating the fact.
+A passage is part of an article whose title is shown in brackets before it. When the passage says 'he', 'she', \
+'it' or 'the film', it speaks about the entity named by that title.
+A date range after a name, such as '(11 August 1892 - 9 September 1978)', states the birth date and the death \
+date; 'd. c. 998' or 'circa 998' is a valid value for a death year. A nationality ('is a Norwegian film director') \
+states which country a person is from.
 The question the obligations come from is given for context. Several entities can share one name \
 (a film, an album, a band, a village): accept a passage only if it is about the kind of entity the \
 question and the obligation talk about, and skip it if it is about a same-named entity of another kind.
@@ -82,6 +87,12 @@ def retrieve_sync(url, query, timeout=180, retries=3):
     raise last
 
 
+def _head(item):
+    """'[article: Title] ' in front of a passage, so that a pronoun in it can be resolved to its article."""
+    titles = [t for t in (getattr(item, "titles", None) or []) if t and t != "UNKNOWN"][:1]
+    return f"[article: {titles[0]}] " if titles else ""
+
+
 async def map_passages(client, model, state, new_keys, ready_oids, texts=None):
     """One LLM call: which passages support which ready obligations. Returns validated matches.
 
@@ -90,7 +101,7 @@ async def map_passages(client, model, state, new_keys, ready_oids, texts=None):
     """
     items = [state.items[k] for k in new_keys]
     obs = "\n".join(f"{oid}: {(texts or {}).get(oid) or state.instantiate(oid)}" for oid in ready_oids)
-    pas = "\n".join(f"[{i}] {it.text[:PASSAGE_CHARS]}" for i, it in enumerate(items))
+    pas = "\n".join(f"[{i}] {_head(it)}{it.text[:PASSAGE_CHARS]}" for i, it in enumerate(items))
     q = (getattr(state, "question", "") or "").strip()
     user = (f"Question: {q}\n\n" if q else "") + f"Obligations:\n{obs}\n\nPassages:\n{pas}"
     raw = None

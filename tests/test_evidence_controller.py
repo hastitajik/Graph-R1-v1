@@ -85,7 +85,7 @@ class FakeLLM:
     def match(self, user):
         obs_part, pas_part = user.split("\n\nPassages:\n")
         obs = dict(re.findall(r"^(o\d+): (.+)$", obs_part.split("Obligations:\n")[1], re.M))
-        pas = {int(i): t for i, t in re.findall(r"^\[(\d+)\] (.+)$", pas_part, re.M)}
+        pas = {int(i): re.sub(r"^\[article: [^\]]*\] ", "", t) for i, t in re.findall(r"^\[(\d+)\] (.+)$", pas_part, re.M)}
         out = []
         for oid, text in obs.items():
             for pat, forms in self.PAT:
