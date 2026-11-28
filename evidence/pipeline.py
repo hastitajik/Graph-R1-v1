@@ -91,6 +91,8 @@ def main():
     ap.add_argument("--skip-baseline", action="store_true")
     ap.add_argument("--concurrency", type=int, default=3)
     ap.add_argument("--force", action="store_true", help="recompute steps whose output exists")
+    ap.add_argument("--probe-uncertified", action="store_true",
+                    help="also ask the answer prompt on questions without a certificate (never released) to measure premature confidence")
     args = ap.parse_args()
     if not args.search_url:
         ap.error("--search-url (or EVIDENCE_SEARCH_URL) is required")
@@ -120,7 +122,7 @@ def main():
     ctrl = ["evidence.controller", "--obligations", obl, "--n", str(n), "--concurrency", str(args.concurrency)] + srch + llm
 
     runs = {}
-    systems = {"controller": []}
+    systems = {"controller": ["--probe-uncertified"] if args.probe_uncertified else []}
     for name, extra in systems.items():
         trace = f"{out}/trace_{name}.jsonl"
         env = {}                                   # "--env K=V" pairs are environment switches, not controller flags
