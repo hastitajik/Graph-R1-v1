@@ -94,7 +94,7 @@ Numbers from different LLMs are not comparable; use one model for all systems of
 | frozen retrieval (entity + hyperedge dual path, rank fusion) | untouched, used through `/search` | Graph-R1 |
 | comparison with the Graph-R1 agent loop | done, same LLM and API | `baseline.py` |
 | informed query (repair of a missed first hop) | when the plain queries of an obligation are used up: one blind paraphrase, then up to two LLM queries that read titles and openings of the passages retrieved so far | `controller.informed_queries`, `Episode.fillgap_mode` |
-| entity type in matching | the matcher sees the question and skips same-named entities of another kind; obligations must keep the type word (film, album, village ...) | `run_mvp.MAP_SYSTEM`, `obligations.validate` |
+| entity type in matching | the matcher sees the question and skips same-named entities of another kind; obligations must keep the type word (film, album, village ...) | `matcher.MAP_SYSTEM`, `obligations.validate` |
 | statistics | Wilson CI of EM, paired wins / losses, exact McNemar, bootstrap CI of the difference, selective prediction by certified / coverage / grounded | `compare.py` |
 
 Not implemented: a confidence / answer-stability stop rule as a contrast baseline (the plan removes model
@@ -132,3 +132,11 @@ is measured by the action table of the summary; it is a retrieval question, so n
 * Challenge could not be chosen with the old hand-set weights (p * gain below the cost of two queries). The gain of every
   action is now the expected risk reduction (one unit per missing certificate condition, at most 1/n of a unit for
   robustness and diversity), Challenge sends one query and runs only after the obligation is audited and nothing is uncovered.
+
+## Layout and fixes after the first controller run
+
+- `evidence/matcher.py` holds the shared pieces (retrieval, matcher, answer prompt); `evidence/run_mvp.py` is only the legacy single-action loop.
+- `evidence/lexicon.py` is the only file with English word lists (stop words, type words, date/place cues, comparison words).
+- Self-reference guard compares the value with the question outside parentheses, so `In My Car (Ringo Starr Song)` may be answered with Ringo Starr.
+- LLM search queries (paraphrase, counter, informed) keep only names and numbers found in the fact, the question or the passages seen; guessed names and glued tokens are dropped.
+- An obligation may not state a year that the question does not give (leaked model knowledge).

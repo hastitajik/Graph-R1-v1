@@ -17,7 +17,7 @@ from openai import AsyncOpenAI
 from evidence.common import LLM_BASE_URL, LLM_MODEL, SEARCH_URL
 from evidence.metrics import em_f1
 from evidence.provenance import norm
-from evidence.run_mvp import parse_results, retrieve_sync
+from evidence.matcher import parse_results, retrieve_sync
 
 INSTR = """Answer the given question. You can query from knowledge base provided to you to answer the question. You can query knowledge as many times as you want.
 You must first conduct reasoning inside <think>...</think>. If you need to query knowledge, you can set a query statement between <query>...</query> to query from knowledge base after <think>...</think>.

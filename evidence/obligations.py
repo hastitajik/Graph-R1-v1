@@ -19,14 +19,13 @@ from collections import Counter
 from openai import AsyncOpenAI
 
 from evidence.common import LLM_BASE_URL as BASE_URL, LLM_MODEL as MODEL, VAR
+from evidence.lexicon import TYPE_WORDS
 
 MAX_OBLIGATIONS = 6
 MAX_ATTEMPTS = 3
 VALID_TYPES = {"compositional", "comparison", "inference", "bridge_comparison", "other"}
 VALID_KINDS = {"retrieve", "derive"}
 # 'film Blue River' / 'the album "X"': the type word right before a name must survive in the obligations
-TYPE_WORDS = ("film|movie|album|song|band|village|river|company|novel|book|city|town|"
-              "county|magazine|newspaper|university|opera")
 TYPE_BEFORE_NAME = re.compile(rf"\b({TYPE_WORDS})\s+(?=[A-Z\"'(])")
 
 SYSTEM_PROMPT = """You decompose a multi-hop question into EVIDENCE OBLIGATIONS.
@@ -133,6 +132,14 @@ def validate(obj: dict, question: str = None, check_types: bool = True) -> list:
         for span in re.findall(r"\([^)]*\)", question):
             if not any(span in str(o.get("text", "")) for o in obs):
                 errs.append(f"qualifier {span} from the question is missing in the obligations")
+
+    if question:   # a retrieve obligation is a fact still to be found: a year the question does not give is leaked knowledge
+        given = set(re.findall(r"(?<!\d)\d{4}(?!\d)", question))
+        for o in obs:
+            if o.get("kind") == "retrieve" and isinstance(o.get("text"), str):
+                for y in re.findall(r"(?<!\d)\d{4}(?!\d)", o["text"]):
+                    if y not in given:
+                        errs.append(f"{o['id']}: states the value {y}, which the question does not give")
 
     if question and check_types:
         text = " ".join(str(o.get("text", "")) for o in obs).lower()

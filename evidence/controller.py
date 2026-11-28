@@ -76,18 +76,17 @@ from openai import AsyncOpenAI
 from evidence.audit import EvidenceGraph, audit, pareto_improves, required_retrieve, risk
 from evidence.common import LLM_BASE_URL, LLM_MODEL, SEARCH_URL, VAR
 from evidence.derive import derive_answer, question_options
+from evidence.lexicon import STOP_WORDS
 from evidence.metrics import em_f1
 from evidence.obligations import extract_json
 from evidence.provenance import ProvenanceIndex, norm
-from evidence.run_mvp import (MAP_BATCH, PASSAGE_CHARS, answer_question, make_query, map_and_apply,
+from evidence.matcher import (MAP_BATCH, PASSAGE_CHARS, answer_question, make_query, map_and_apply,
                               parse_results, retrieve_sync)
 from evidence.state import MIN_QUOTE, UNKNOWN, EvidenceState, same_entity
 
 SEARCH_KINDS = ("FillGap", "Bridge", "Diversify", "Challenge")
 KINDS = SEARCH_KINDS + ("Verify",)
 ESSENTIAL = ("FillGap", "Verify")   # their success rate is never allowed to fall below the prior
-STOP_WORDS = {"the", "a", "an", "of", "is", "was", "were", "are", "be", "been", "in", "on", "at", "by",
-              "to", "for", "did", "does", "do", "has", "have", "had", "that", "which", "who"}
 
 
 @dataclass
@@ -208,10 +207,25 @@ async def llm_json(client, model, system, user):
     return None, err
 
 
+def grounded(queries, *sources):
+    """Keep only queries whose capitalised words and numbers all occur in the given texts (the fact, the question,
+    the passages seen). A query word that comes from nowhere is the model's own memory (a guessed name) or a
+    garbled token ('bornasMirzaAbu...'): searching with it can only find the wrong entity."""
+    text = " ".join(str(s) for s in sources).lower()
+    keep = []
+    for q in queries:
+        words = [w.strip(".,?!:;'\"()") for w in str(q).split()]
+        glued = lambda w: len(w) > 20 or any(c.isupper() for c in w[1:]) and any(c.islower() for c in w[1:])  # noqa: E731
+        if all(w.lower() in text for w in words if w[:1].isupper() or w[:1].isdigit() or glued(w)):
+            keep.append(q)
+    return keep
+
+
 async def llm_queries(client, model, fact, mode):
     obj, err = await llm_json(client, model, REFORM_SYSTEM[mode], f"Fact: {fact}")
     qs = (obj or {}).get("queries") if isinstance(obj, dict) else None
-    return [str(q) for q in qs if isinstance(q, str)][:2] if isinstance(qs, list) else []
+    qs = [str(q) for q in qs if isinstance(q, str)][:2] if isinstance(qs, list) else []
+    return grounded(qs, fact)
 
 
 def context_snippets(state, n=6, chars=160):
@@ -225,7 +239,8 @@ async def informed_queries(client, model, question, fact, tried, snippets):
             "Retrieved so far:\n" + "\n".join(snippets))
     obj, err = await llm_json(client, model, REFORM_SYSTEM["informed"], user)
     qs = (obj or {}).get("queries") if isinstance(obj, dict) else None
-    return [str(q) for q in qs if isinstance(q, str)][:2] if isinstance(qs, list) else []
+    qs = [str(q) for q in qs if isinstance(q, str)][:2] if isinstance(qs, list) else []
+    return grounded(qs, question, fact, " ".join(snippets))
 
 
 # ------------------------------------------------------------------ the controller
