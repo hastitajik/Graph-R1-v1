@@ -135,7 +135,7 @@ is measured by the action table of the summary; it is a retrieval question, so n
 
 ## Layout and fixes after the first controller run
 
-- `evidence/matcher.py` holds the shared pieces (retrieval, matcher, answer prompt); `evidence/run_mvp.py` is only the legacy single-action loop.
+- `evidence/matcher.py` holds the shared pieces (retrieval, matcher, answer prompt). The old single-action loop (`run_mvp.py`) and `losses.py` were removed.
 - `evidence/lexicon.py` is the only file with English word lists (stop words, type words, date/place cues, comparison words).
 - Self-reference guard compares the value with the question outside parentheses, so `In My Car (Ringo Starr Song)` may be answered with Ringo Starr.
 - LLM search queries (paraphrase, counter, informed) keep only names and numbers found in the fact, the question or the passages seen; guessed names and glued tokens are dropped.

@@ -3,13 +3,13 @@ Fixes found in the real trace of the first controller run (no network):
   - the self-reference guard no longer rejects the name inside a title qualifier
   - LLM search queries may only use names and numbers that come from the fact, the question or the passages
   - an obligation may not state a year the question does not give
-  - shared pieces live in evidence.matcher, the language-specific word lists in evidence.lexicon
+  - the language-specific word lists live in evidence.lexicon
 
   python3 -m unittest tests.test_evidence_final -v
 """
 import unittest
 
-from evidence import lexicon, matcher, run_mvp
+from evidence import lexicon
 from evidence.controller import grounded
 from evidence.obligations import validate
 from evidence.state import is_self_reference
@@ -58,10 +58,6 @@ class ObligationLeak(unittest.TestCase):
 
 
 class Layout(unittest.TestCase):
-    def test_shared_pieces_come_from_matcher(self):
-        self.assertIs(run_mvp.map_passages, matcher.map_passages)
-        self.assertIs(run_mvp.retrieve_sync, matcher.retrieve_sync)
-
     def test_word_lists_are_in_the_lexicon(self):
         self.assertIn("the", lexicon.STOP_WORDS)
         self.assertTrue(lexicon.EARLIER.search("who was born first"))

@@ -1,7 +1,7 @@
 """
 Shared building blocks of the evidence pipeline: retrieval from the /search API, the passage matcher
 (LLM check of passages against obligations, validated by the state) and the final answer prompt.
-Used by the controller, the baseline, the diagnostics and the legacy loop in evidence/run_mvp.py.
+Used by the controller, the baseline and the diagnostics.
 Nothing here decides WHAT to do next; that is the controller's job.
 """
 import asyncio
