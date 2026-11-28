@@ -81,14 +81,14 @@ Numbers from different LLMs are not comparable; use one model for all systems of
 | plan element | status | where |
 |---|---|---|
 | Evidence Obligations O(q) from the frozen LLM | done | `obligations.py` (validated: ids, dependencies, cycles) |
-| Evidence Support Graph G_E(q, a) | done, can be exported | `audit.build_graph`, `export_graph.py` |
+| Evidence Support Graph G_E(q, a) | one persistent object per question, updated after every step; each step logs its Delta G_E (`ge_delta`), the result logs the size (`evidence_graph`); can be exported | `audit.EvidenceGraph`, `Episode.certify`, `export_graph.py` |
 | kappa = provenance-independent support paths, unit = article, unknown source counts once | done | `state.unit`, `state.kappa` |
 | evidence cuts, counterfactual fragility, conflicts X, provenance diversity D, robustness R, coverage C | done | `audit.py`, all in the certificate |
 | actions FillGap, Bridge, Diversify, Challenge, Verify, Answer | done (Answer = the stop rule) | `controller.py` |
 | step reward r = dC + alpha dR + beta dD - gamma dX - lam cost | computed and logged for every step (`reward` in the trace, mean per action in the summary); the controller itself is training-free, so it is a diagnostic and not a learning signal | `controller.execute` |
 | Pareto evidence state | done (default); scalar Risk = (1-C) + lam_x X + lam_r (1-R) as an option | `audit.risk`, `--risk-mode` |
 | VNE(a|s) = E[Risk(s) - Risk(s')] - Cost(a) | approximated: p (success rate per action kind, optionally learned across questions) times a hand-set gain per situation (uncovered obligation, conflict, single source, unverified cut) minus cost. The gains mirror the terms of the Risk but are not computed as an exact expected Risk difference | `Weights`, `Episode.price` |
-| Reasoning Pathology Monitor | retrieval loop, over-retrieval, confirmation bias, premature confidence, ungrounded answer. The ungrounded reasoning leap is checked on the final answer, not on every reasoning edge | `Episode.monitor`, `solve` |
+| Reasoning Pathology Monitor | retrieval loop = `stall_limit` search steps with Delta G_E = 0 and no Pareto gain; over-retrieval; confirmation bias; ungrounded reasoning leap, checked on every step (a covered obligation over an unsupported hop, or a support edge that Verify found unsupported by its own passage; the edge leaves G_E and the gap reopens); ungrounded answer. Premature confidence needs a model that is ready to answer: no answer is requested without a certificate, so it is measured only with `--probe-uncertified` (one extra call per uncertified question, answer recorded as `probe_answer`, never released) | `Episode.monitor`, `solve` |
 | STOP: core obligations covered, graph connected, no unresolved critical conflict, critical cuts audited, max VNE <= cost | done; model confidence is not used | `Episode.run`, `audit` |
 | Answer only with a certificate | by default no answer is requested from the LLM without a complete certificate (the trace field `abstained` is true), so nothing can come from the model memory; `--answer-uncertified` restores the old behaviour for analysis, and the comparison output shows the selective EM | `solve`, `compare.py` |
 | frozen retrieval (entity + hyperedge dual path, rank fusion) | untouched, used through `/search` | Graph-R1 |
@@ -114,6 +114,13 @@ The method section for the paper is `paper/evidence_certificate.tex` (compiles s
   with the same name; the final comparison is computed only for dates, other derive steps are an LLM step.
 - Independent second sources are rare in 2WikiMultiHopQA (a fact lives in one article), so D stays near 0 there.
 - A first-hop miss is only repaired when the informed queries find the right title; if the corpus never returns it, the question stays uncertified.
+
+## Second sources (Diversify)
+
+A second source of a fact is another article that mentions it. The first Diversify query is now the entity pair (the
+chosen value plus the entities of the fact, for example `Ann Lee Blue River`), which reaches the article of the value, instead
+of the sentence of the fact, which returns the article already held. Whether this raises the 4% success of Diversify
+is measured by the action table of the summary; it is a retrieval question, so no unit test can answer it.
 
 ## Measured limits of the optional actions (2WikiMultiHopQA, 100 questions)
 

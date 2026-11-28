@@ -185,6 +185,99 @@ class LearnedStatistics(unittest.TestCase):
         self.assertGreater(ep.p(a.stat), 0.2)
 
 
+class PersistentEvidenceGraph(unittest.IsolatedAsyncioTestCase):
+    """G_E is one object per question, updated after every step; a step that leaves it unchanged is a stalled step."""
+
+    def ep(self):
+        st = EvidenceState(json.loads(json.dumps(CHAIN)), prov())
+        st.question = QUESTION
+        return Episode(st, QUESTION, FakeLLM(), args(), Weights())
+
+    def test_the_graph_persists_and_matches_a_fresh_build(self):
+        from evidence.audit import EvidenceGraph, build_graph
+        ep = self.ep()
+        g = ep.GE.G
+        cert, delta = ep.certify()
+        self.assertTrue(EvidenceGraph.changed(delta))              # the obligations and their dependency edge
+        self.assertFalse(any(n[0] == "i" for n in ep.GE.G.nodes))  # but no evidence yet
+        hold(ep.state, "o1", TEXT_DIR, {"?D": "Ann Lee"})
+        cert, delta = ep.certify()
+        self.assertIs(ep.GE.G, g)                                  # the same object, updated in place
+        self.assertGreater(delta["edges_added"], 0)
+        fresh = build_graph(ep.state)
+        self.assertEqual(set(ep.GE.G.nodes), set(fresh.nodes))
+        self.assertEqual(set(ep.GE.G.edges), set(fresh.edges))
+        self.assertEqual(audit(ep.state).vector, cert.vector)      # same certificate as without the persistent graph
+        ep.state.support["o1"].clear()
+        _, delta = ep.certify()
+        self.assertGreater(delta["edges_removed"], 0)              # removals are part of Delta G_E too
+
+    async def test_a_search_that_adds_nothing_to_g_e_is_a_stalled_step(self):
+        ep = self.ep()
+        act = ep.price(controller.Action("FillGap", "o1", ["unrelated query"], None, 1.0, "uncovered"))
+        with mock.patch.object(controller, "retrieve_sync", make_search({"unrelated query": [
+                {"<knowledge>": "Mary Lee is Ann Lee's mother.", "<coherence>": 0.7}]})):
+            cert, _ = ep.certify()
+            await ep.execute(act, 1, cert)
+        self.assertEqual(ep.stall, 1)                              # a new passage, but G_E did not change
+        self.assertEqual(ep.steps[0]["ge_delta"]["edges_added"], 0)
+
+    async def test_the_result_carries_the_size_of_g_e(self):
+        rec = {"question": QUESTION, "gold": ["Mary Lee"], "obligations": json.loads(json.dumps(CHAIN))}
+        with mock.patch.object(controller, "retrieve_sync", make_search(FULL)), \
+                mock.patch.object(controller.asyncio, "sleep", mock.AsyncMock()):
+            r = await controller.solve(FakeLLM(answer="Mary Lee"), args(), prov(), rec)
+        self.assertGreater(r["evidence_graph"]["edges"], 0)
+        self.assertTrue(all("ge_delta" in s for s in r["steps"]))
+
+
+TEXT_DIR = "Blue River was directed by Ann Lee."
+
+
+class MonitorFlags(unittest.IsolatedAsyncioTestCase):
+    def ep(self, **kw):
+        st = EvidenceState(json.loads(json.dumps(CHAIN)), prov())
+        st.question = QUESTION
+        return Episode(st, QUESTION, FakeLLM(**kw), args(), Weights())
+
+    async def test_verify_rejection_is_an_ungrounded_leap_and_reopens_the_gap(self):
+        ep = self.ep(reject=[TEXT_DIR])
+        hold(ep.state, "o1", TEXT_DIR, {"?D": "Ann Lee"})
+        self.assertEqual(await ep.verify("o1"), "rejected")
+        cert, _ = ep.certify()
+        self.assertIn("o1", cert.uncovered)                        # removed from G_E: the gap is open again
+        self.assertEqual(ep.monitor(cert)["ungrounded_leap"], ["o1"])
+        self.assertEqual(ep.flags_seen["ungrounded_leap"], 1)
+
+    def test_a_covered_obligation_over_an_unsupported_hop_is_a_leap(self):
+        ep = self.ep()
+        hold(ep.state, "o1", TEXT_DIR, {"?D": "Ann Lee"})
+        hold(ep.state, "o2", "Ann Lee's mother is Mary Lee.", {"?M": "Mary Lee"})
+        cert, _ = ep.certify()
+        self.assertEqual(ep.monitor(cert)["ungrounded_leap"], [])  # the chain is supported: no flag
+        cert.uncovered.append("o1")                                # o2 now rests on a hop that has no evidence
+        self.assertEqual(ep.monitor(cert)["ungrounded_leap"], ["o2"])
+
+    async def test_probe_measures_premature_confidence_without_releasing_the_answer(self):
+        rec = {"question": QUESTION, "gold": ["Mary Lee"], "obligations": json.loads(json.dumps(CHAIN))}
+        for probe, expect in ((True, 1), (False, None)):
+            with mock.patch.object(controller, "retrieve_sync", make_search({})), \
+                    mock.patch.object(controller.asyncio, "sleep", mock.AsyncMock()):
+                r = await controller.solve(FakeLLM(answer="Mary Lee"), args(abstain_uncertified=True, probe_uncertified=probe),
+                                           prov(), json.loads(json.dumps(rec)))
+            self.assertFalse(r["certified"])
+            self.assertEqual(r["answer"], "")                      # never released
+            self.assertEqual(r["pathologies"].get("premature_confidence"), expect)
+            self.assertEqual(r["probe_answer"], "Mary Lee" if probe else "")
+
+    def test_diversify_looks_for_another_article_not_for_the_same_sentence(self):
+        st = EvidenceState(json.loads(json.dumps(CHAIN)), prov())
+        hold(st, "o1", TEXT_DIR, {"?D": "Ann Lee"})
+        qs = controller.diversify_queries(st, "o1")
+        self.assertEqual(qs[0], "Ann Lee Blue River")              # the value and the entity of the fact
+        self.assertIn("The director of Blue River is Ann Lee", qs)
+
+
 class SearchFailure(unittest.IsolatedAsyncioTestCase):
     async def test_a_failed_search_does_not_use_up_the_query(self):
         calls = []

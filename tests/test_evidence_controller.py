@@ -235,8 +235,8 @@ class QueryTests(unittest.TestCase):
 FULL = {  # a world where every query a good controller sends finds something
     "The director of Blue River is": hit("dir_a"),
     "The mother of Ann Lee is": hit("mom_a"),
-    "The director of Blue River is Ann Lee": hit("dir_b"),
-    "The mother of Ann Lee is Mary Lee": hit("mom_b"),
+    "Ann Lee Blue River": hit("dir_b"),          # a second source is another article: the value plus the entity
+    "Mary Lee Ann Lee": hit("mom_b"),
 }
 
 

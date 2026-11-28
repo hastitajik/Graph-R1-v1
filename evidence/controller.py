@@ -40,14 +40,24 @@ VNE
     The only numbers left are the cost of a query and of an LLM call (the lambda * Cost of the task) and the
     prior of p. The Pareto test on (C, R, D, -X) decides whether a step made progress.
 
-Reasoning-pathology monitor (flags go to the trace, the first three also act)
-    retrieval_loop       `stall_limit` consecutive search steps with no new item and no Pareto gain
-                         -> stop searching
+Evidence Support Graph
+    G_E is one persistent object per question (audit.EvidenceGraph), updated after every step. A step reports its
+    Delta G_E (nodes / edges added and removed) in the trace and the final record carries the size of G_E.
+
+Reasoning-pathology monitor (flags go to the trace; the first four also act)
+    retrieval_loop       `stall_limit` consecutive search steps that leave G_E unchanged (Delta G_E = 0) and
+                         bring no Pareto gain -> stop searching
     over_retrieval       an obligation's last `novelty_limit` searches returned nothing new
                          -> no more searches for it
     confirmation_bias    every covered obligation rests on one known article (D = 0) and nothing was
                          challenged -> Challenge becomes allowed for the weakest obligation
-    premature_confidence the answer was produced while a required obligation was uncovered
+    ungrounded_leap      a reasoning edge that no passage of G_E supports: a covered obligation whose upstream hop
+                         has no evidence, or a support edge that Verify found unsupported by its own passage
+                         -> the edge is removed from G_E and the gap is reopened
+    premature_confidence the model is ready to answer while some required obligation has kappa = 0. Without a
+                         certificate no answer is requested, so this is measured only with --probe-uncertified: the
+                         model is asked once, the answer is never released, and the flag counts the questions
+                         where it would have answered anyway
     ungrounded_answer    the answer of a retrieve-type question appears in none of the evidence
 
 Run (from the project root):
@@ -63,8 +73,8 @@ from dataclasses import dataclass, field, replace
 
 from openai import AsyncOpenAI
 
-from evidence.audit import audit, pareto_improves, required_retrieve, risk
-from evidence.common import LLM_BASE_URL, LLM_MODEL, SEARCH_URL
+from evidence.audit import EvidenceGraph, audit, pareto_improves, required_retrieve, risk
+from evidence.common import LLM_BASE_URL, LLM_MODEL, SEARCH_URL, VAR
 from evidence.derive import derive_answer, question_options
 from evidence.metrics import em_f1
 from evidence.obligations import extract_json
@@ -137,9 +147,21 @@ def bridge_queries(state, oid, question):
     return _unique(qs, state.tried(oid))
 
 
+def anchors(text):
+    """Entity names written in an obligation template ('The director of Blue River is ?D' -> 'Blue River')."""
+    words = [w.strip(",.?'\"") for w in VAR.sub(" ", text).split()]
+    return " ".join(w for i, w in enumerate(words) if w[:1].isupper() and (i > 0 or w.lower() not in STOP_WORDS))
+
+
 def diversify_queries(state, oid):
+    """A second source of a fact is usually ANOTHER article that mentions it: the article of the value ('Ann Lee')
+    restates 'Ann Lee directed Blue River'. The first query is therefore the entity pair (the value plus the
+    entities of the fact), not the sentence, which finds the article that is already held."""
     inst = state.instantiate(oid)
-    return _unique([inst, compact_query(inst)], state.tried(oid))
+    own = [state.value(v) for v in state.own_vars(oid) if state.value(v)]
+    subj = [state.value(v) for v in sorted(state.dep_vars(oid)) if state.value(v)] or [anchors(state.obs[oid]["text"])]
+    pair = " ".join(own + [s for s in subj if s])
+    return _unique([pair, inst, compact_query(inst)], state.tried(oid))
 
 
 def challenge_queries(state, oid):
@@ -240,6 +262,13 @@ class Episode:
         self.n_search = self.n_llm = 0
         self.steps = []
         self.flags_seen = Counter()
+        self.GE = EvidenceGraph()     # persistent G_E, updated after every step
+        self.leaps = set()            # support edges that Verify found unsupported by their own passage
+
+    def certify(self):
+        """Bring G_E up to date and audit it. Returns (certificate, Delta G_E)."""
+        delta = self.GE.update(self.state)
+        return audit(self.state, self.GE.G), delta
 
     def better(self, before, after, kind):
         """Did the step help? A search that DISCOVERS a conflicting value (Diversify / Challenge) also counts:
@@ -298,12 +327,15 @@ class Episode:
     def monitor(self, cert):
         S = self.state
         flags = {"retrieval_loop": self.stall >= self.W.stall_limit,
-                 "over_retrieval": sorted(self.dead), "confirmation_bias": []}
+                 "over_retrieval": sorted(self.dead), "confirmation_bias": [], "ungrounded_leap": []}
         covered = [o for o in required_retrieve(S) if o not in cert.uncovered]
+        # a reasoning edge d -> o that no passage supports: o holds evidence although an upstream hop has none
+        leaps = {o for o in covered for d in S.obs[o]["depends_on"] if S.is_retrieve(d) and d in cert.uncovered}
+        flags["ungrounded_leap"] = sorted(leaps | self.leaps)
         if covered and not cert.uncovered and cert.d_prov == 0 and not self.challenged:
             weakest = min(covered, key=lambda o: min(S.items[k].coherence for k in S.live_support(o)))
             flags["confirmation_bias"] = [weakest]
-        for k in ("retrieval_loop", "over_retrieval", "confirmation_bias"):
+        for k in ("retrieval_loop", "over_retrieval", "confirmation_bias", "ungrounded_leap"):
             if flags[k]:
                 self.flags_seen[k] = 1   # a question is flagged once, however many steps it stays true
         return flags
@@ -399,7 +431,8 @@ class Episode:
         if obj.get("supported") is True and len(quote) >= MIN_QUOTE and quote in norm(S.items[key].text):
             S.verified[(oid, key)] = True
             return "supported"
-        S.remove_support(oid, key)
+        S.remove_support(oid, key)    # the edge is not in G_E any more: the gap is open again
+        self.leaps.add(oid)
         self.reject_note = {"fact": S.instantiate(oid), "passage": S.items[key].text[:200]}
         return "rejected"
 
@@ -466,7 +499,8 @@ class Episode:
                     self.zero_novelty[a.oid] += 1
                     if self.zero_novelty[a.oid] >= W.novelty_limit:
                         self.dead.add(a.oid)
-        after = audit(S)
+        after, delta = self.certify()
+        rec["ge_delta"] = delta
         improved = self.better(before, after.vector, a.kind)
         st = self.stats.setdefault(a.stat, [0, 0])
         st[1] += 1
@@ -479,7 +513,9 @@ class Episode:
         rec["reward"] = round(d[0] + W.alpha * d[1] + W.beta * d[2] + W.gamma * d[3] - W.lam_cost * a.cost, 4)
         rec["vector"] = [round(x, 3) for x in after.vector]
         if a.kind != "Verify" and not (rec.get("errors") and not rec["queries"]):
-            self.stall = 0 if (improved or new_keys) else self.stall + 1
+            # retrieval loop (task): the search leaves the evidence graph as it was; passages that attach to nothing
+            # are not progress
+            self.stall = 0 if (improved or EvidenceGraph.changed(delta)) else self.stall + 1
         self.steps.append(rec)
         return after
 
@@ -489,7 +525,7 @@ class Episode:
         cert, stop = None, "max_steps"
         for step in range(1, self.args.max_steps + 1):
             await self.sweep()
-            cert = audit(S)
+            cert, _ = self.certify()
             flags = self.monitor(cert)
             if flags["retrieval_loop"]:
                 stop = "stalled"
@@ -505,7 +541,7 @@ class Episode:
             cert = await self.execute(best, step, cert)
         if stop in ("stalled", "max_steps", "budget"):  # a last look at held passages before answering
             await self.sweep()
-            cert = audit(S)
+            cert, _ = self.certify()
         return stop, cert
 
 
@@ -607,6 +643,14 @@ async def solve(client, args, prov, rec, W=None):
             stop = "ungrounded"   # the audit passed but the answer is not backed by it: do not call it certified
 
     pathologies = {k: v for k, v in ep.flags_seen.items()}
+    probe = ""
+    if getattr(args, "probe_uncertified", False) and not cert.complete:
+        # premature confidence: would the model answer although a required obligation has no evidence (kappa = 0)?
+        # The probe is a measurement only; its answer is never released.
+        probe, _ = await answer_question(client, args.model, state, rec["question"])
+        ep.n_llm += 1
+        if norm(probe) not in ("", "notfound"):
+            pathologies["premature_confidence"] = 1
     if derived and norm(ans_llm) != norm(derived["answer"]):
         pathologies["derive_mismatch"] = 1   # the LLM's comparison disagreed with the computed one
     if uncovered and ans:
@@ -618,6 +662,7 @@ async def solve(client, args, prov, rec, W=None):
 
     vals = state.all_values()
     return {
+        "probe_answer": probe, "probe_em": em_f1(probe, gold)[0] if probe else None, "evidence_graph": ep.GE.size(),
         "answer": ans, "answer_unverified": unverified, "answer_llm": ans_llm, "derived": derived, "answer_error": ans_err, "em": em, "f1": f1,
         "question": rec["question"], "gold": gold, "coverage": cert.coverage, "stop": stop,
         "certified": certified, "certificate": cert_d, "abstained": abstained,
@@ -771,6 +816,9 @@ async def main():
     ap.add_argument("--answer-uncertified", dest="abstain_uncertified", action="store_false",
                     help="answer even when the certificate is not complete, flagged as uncertified; the answer may then "
                          "come from the model's memory (default: no answer without a complete certificate)")
+    ap.add_argument("--probe-uncertified", action="store_true",
+                    help="measure premature confidence: for every question without a certificate ask the model once "
+                         "for an answer; it is recorded as probe_answer and never released (one extra LLM call each)")
     ap.add_argument("--no-det-compare", dest="det_compare", action="store_false",
                     help="let the LLM answer date-comparison questions (default: compute them from the certified dates)")
     ap.add_argument("--learn-p", dest="learn_p", action="store_true",
