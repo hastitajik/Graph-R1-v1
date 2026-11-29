@@ -38,7 +38,7 @@ question
    EVIDENCE_LLM_BASE_URL   OpenAI-compatible server of the frozen LLM
    EVIDENCE_LLM_MODEL      model name served there
    EVIDENCE_SEARCH_URL     http://<api-host>:8001/search
-   EVIDENCE_DATA_DIR       expr/2WikiMultiHopQA (graphml, chunk store, provenance index)
+   EVIDENCE_DATA_DIR       folder of the corpus (graphml, chunk store, provenance index); no default
    ```
 3b. After a graph rebuild delete `$EVIDENCE_DATA_DIR/provenance_index.json` (the pipeline reuses an existing one) or pass `--force`.
 4. Everything in one command (provenance index, obligations, controller, baseline, report, graphs):
@@ -103,7 +103,7 @@ confidence from the controller), and the learned classifier for sufficiency that
 ## Assumptions (what is specific to 2WikiMultiHopQA / English / Wikipedia)
 
 - Provenance unit = article title read from the graph's chunk store (`provenance.py`). On a corpus with another chunk layout every passage is UNKNOWN; the controller prints a warning when more than half of the supporting passages have no title.
-- Type cues (`born on`, `died in`, ...), month names, name aliases and the `TYPE_WORDS` list are English and Wikipedia-style (`state.py`, `derive.py`, `obligations.py`). On another language or dataset they weaken guards silently instead of failing; adapt them there.
+- All word lists are English and live in `evidence/lexicon.py` (type cues such as `born on`, month names, comparison words, function words). The type word of an entity is read from the question's structure, not from a list of entity types. On another language, replace the lists there; nothing else is tied to a dataset (the corpus folder comes from `EVIDENCE_DATA_DIR`, there is no default).
 - The deterministic comparison only fires for `A or B` questions about two dates.
 
 The method section for the paper is `paper/evidence_certificate.tex` (compiles standalone).

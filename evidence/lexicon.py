@@ -5,7 +5,7 @@ replace the values below; no other file has to change.
 
 What each list is used for:
     STOP_WORDS      words dropped when a sentence is shortened to a search query / entity anchor
-    TYPE_WORDS      entity-type words ('film Blue River') that obligations must keep in front of a name
+    FUNCTION_WORDS  words that may stand in front of a name without being its type ('of Blue River', 'both Ann and Bo')
     DATE_CUE        text right before a slot that makes it a date  ('born on ?D')
     PLACE_CUE       text right before a slot that makes it a place ('born in ?P')
     ASKS_TIME / ASKS_PLACE   question wording that says which kind of value the answer is
@@ -18,8 +18,10 @@ import re
 STOP_WORDS = {"the", "a", "an", "of", "is", "was", "were", "are", "be", "been", "in", "on", "at", "by",
               "to", "for", "did", "does", "do", "has", "have", "had", "that", "which", "who"}
 
-TYPE_WORDS = ("film|movie|album|song|band|village|river|company|novel|book|city|town|"
-              "county|magazine|newspaper|university|opera")
+FUNCTION_WORDS = STOP_WORDS | {"and", "or", "nor", "but", "both", "either", "neither", "than", "then", "with", "from", "after",
+                               "before", "during", "between", "about", "into", "whose", "whom", "what", "when", "where",
+                               "why", "how", "whether", "same", "other", "one", "two", "named", "called", "titled",
+                               "its", "his", "her", "their", "also", "not", "out", "first", "last", "older", "younger"}
 
 DATE_CUE = re.compile(r"\b(?:born|died|released|published|founded|married|established|premiered|opened)\s+on$"
                       r"|\bdate of (?:birth|death)\b.*\bis$")

@@ -11,7 +11,7 @@ import unittest
 
 from evidence import lexicon
 from evidence.controller import grounded
-from evidence.obligations import validate
+from evidence.obligations import type_words, validate
 from evidence.state import is_self_reference
 
 
@@ -55,6 +55,23 @@ class ObligationLeak(unittest.TestCase):
     def test_year_from_the_question_is_fine(self):
         q = "Who directed the film Santos Vega (1936 Film)?"
         self.assertEqual(validate(self.obl(["The director of the film Santos Vega (1936 Film) is ?D"]), q), [])
+
+
+class TypeWords(unittest.TestCase):
+    """The type word is read from the question's structure, so it works for any kind of entity."""
+
+    def test_any_kind_of_entity(self):
+        self.assertEqual(type_words("Who directed the film Blue River?"), ["film"])
+        self.assertEqual(type_words("Which company was founded by the engineer Anna Rossi?"), ["engineer"])
+        self.assertEqual(type_words("Where is the river Odra born?"), ["river"])
+
+    def test_question_words_function_words_and_plurals_are_not_types(self):
+        for q in ("Which country Ann Lee is from?", "Are both Ann Lee and Bo Roe from the same place?",
+                  "Who is older, Ann Lee or Bo Roe?", "Are the bands Blue Sky and Red Lake from the same country?"):
+            self.assertEqual(type_words(q), [], q)
+
+    def test_no_part_of_a_name_is_taken_for_a_type(self):
+        self.assertEqual(type_words("Who wrote Blue River?"), [])
 
 
 class Layout(unittest.TestCase):

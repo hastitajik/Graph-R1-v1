@@ -19,14 +19,28 @@ from collections import Counter
 from openai import AsyncOpenAI
 
 from evidence.common import LLM_BASE_URL as BASE_URL, LLM_MODEL as MODEL, VAR
-from evidence.lexicon import TYPE_WORDS
+from evidence.lexicon import FUNCTION_WORDS
 
 MAX_OBLIGATIONS = 6
 MAX_ATTEMPTS = 3
 VALID_TYPES = {"compositional", "comparison", "inference", "bridge_comparison", "other"}
 VALID_KINDS = {"retrieve", "derive"}
-# 'film Blue River' / 'the album "X"': the type word right before a name must survive in the obligations
-TYPE_BEFORE_NAME = re.compile(rf"\b({TYPE_WORDS})\s+(?=[A-Z\"'(])")
+# 'film Blue River' / 'the album "X"': a lower-case word right before a name is the type of the entity (the structure
+# decides, not a list of types). 'which country Ann Lee ...' is a question word, not a type.
+_BEFORE_NAME = re.compile(r"(?<![\w'])([a-z]+)\s+(?=[A-Z\"'(])")
+
+
+def type_words(question: str) -> list:
+    """Type words written in front of a name in the question ('film' in 'director of film Blue River')."""
+    q, out = question or "", []
+    for m in _BEFORE_NAME.finditer(q):
+        w = m.group(1)
+        before = q[:m.start()].split()
+        prev = before[-1].lower() if before else ""
+        if len(w) < 3 or w.endswith("s") or w in FUNCTION_WORDS or prev in ("which", "what", "whose"):
+            continue
+        out.append(w)
+    return list(dict.fromkeys(out))
 
 SYSTEM_PROMPT = """You decompose a multi-hop question into EVIDENCE OBLIGATIONS.
 
@@ -37,7 +51,7 @@ Rules:
 - Each obligation has: "id" (o1, o2, ...), "text", "depends_on" (list of ids), "kind".
 - "text" is a self-contained statement. Use ?X-style variables (?D, ?M, ?T1) for unknown \
 values. Copy entity names exactly as written in the question, including any parenthesized qualifier such as (Film) or (1989 Film).
-- Keep the type word of a named entity (film, album, band, village, river, company, novel, ...) \
+- Keep the type word the question writes in front of a named entity (film, company, river, drug, ...) \
 next to its name in every obligation that mentions it: "the film Blue River", not "Blue River". \
 Other kinds of entity can share the name.
 - "depends_on" lists the obligations whose resolved value this one needs.
@@ -143,7 +157,7 @@ def validate(obj: dict, question: str = None, check_types: bool = True) -> list:
 
     if question and check_types:
         text = " ".join(str(o.get("text", "")) for o in obs).lower()
-        for w in dict.fromkeys(m.lower() for m in TYPE_BEFORE_NAME.findall(question)):
+        for w in type_words(question):
             if not re.search(rf"\b{w}\b", text):
                 errs.append(f"the type word '{w}' from the question is missing in the obligations")
 

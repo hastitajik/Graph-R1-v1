@@ -25,7 +25,7 @@ If it does, return the value of every ?variable in the obligation exactly as wri
 the passage, and copy a short quote (the exact words) that states the fact.
 Skip passages that merely mention the entity without stating the fact.
 The question the obligations come from is given for context. Several entities can share one name \
-(a film, an album, a band, a village): accept a passage only if it is about the kind of entity the \
+(two people, two places, two works): accept a passage only if it is about the kind of entity the \
 question and the obligation talk about, and skip it if it is about a same-named entity of another kind.
 
 Return ONLY a JSON object:
@@ -155,10 +155,9 @@ async def map_and_apply(client, model, state, keys, oids, texts=None):
 
 ANSWER_SYSTEM = """Answer the question using ONLY the established facts below.
 Compare values when the question asks for it (earlier/later, older/younger, same country).
-Give a SHORT answer: a name, date, place, or yes/no. For "which film/person" questions answer \
-with the name exactly as written in the question. Copy a value as it is written in the facts: \
-do not turn a nationality (French) into a country name (France). For a place give only the place \
-name, without the date or the long description that may follow it. If a fact is marked NOT FOUND, \
+Give a SHORT answer: a name, date, place, or yes/no. When the question asks to choose between options it names, \
+answer with the option exactly as written in the question. Copy a value as it is written in the facts. \
+For a place give only the place name, without the date or the long description that may follow it. If a fact is marked NOT FOUND, \
 make your best guess from the remaining facts.
 Return ONLY JSON: {"answer": "..."}"""
 
