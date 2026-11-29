@@ -6,6 +6,7 @@ replace the values below; no other file has to change.
 What each list is used for:
     STOP_WORDS      words dropped when a sentence is shortened to a search query / entity anchor
     FUNCTION_WORDS  words that may stand in front of a name without being its type ('of Blue River', 'both Ann and Bo')
+    TYPE_LEADERS    words that can stand in front of a type word ('the film X', 'of film X'); a verb before a name ('wrote X') is not a type
     DATE_CUE        text right before a slot that makes it a date  ('born on ?D')
     PLACE_CUE       text right before a slot that makes it a place ('born in ?P')
     ASKS_TIME / ASKS_PLACE   question wording that says which kind of value the answer is
@@ -22,6 +23,8 @@ FUNCTION_WORDS = STOP_WORDS | {"and", "or", "nor", "but", "both", "either", "nei
                                "before", "during", "between", "about", "into", "whose", "whom", "what", "when", "where",
                                "why", "how", "whether", "same", "other", "one", "two", "named", "called", "titled",
                                "its", "his", "her", "their", "also", "not", "out", "first", "last", "older", "younger"}
+
+TYPE_LEADERS = {"the", "a", "an", "of", "by", "for", "in", "from", "to", "about", "with", "at", "on", "and", "or"}
 
 DATE_CUE = re.compile(r"\b(?:born|died|released|published|founded|married|established|premiered|opened)\s+on$"
                       r"|\bdate of (?:birth|death)\b.*\bis$")

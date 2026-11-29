@@ -19,14 +19,14 @@ from collections import Counter
 from openai import AsyncOpenAI
 
 from evidence.common import LLM_BASE_URL as BASE_URL, LLM_MODEL as MODEL, VAR
-from evidence.lexicon import FUNCTION_WORDS
+from evidence.lexicon import FUNCTION_WORDS, TYPE_LEADERS
 
 MAX_OBLIGATIONS = 6
 MAX_ATTEMPTS = 3
 VALID_TYPES = {"compositional", "comparison", "inference", "bridge_comparison", "other"}
 VALID_KINDS = {"retrieve", "derive"}
 # 'film Blue River' / 'the album "X"': a lower-case word right before a name is the type of the entity (the structure
-# decides, not a list of types). 'which country Ann Lee ...' is a question word, not a type.
+# decides, not a list of types). It must follow 'the', 'of', 'by' ...: 'which country Ann Lee' and 'wrote Blue River' have no type.
 _BEFORE_NAME = re.compile(r"(?<![\w'])([a-z]+)\s+(?=[A-Z\"'(])")
 
 
@@ -37,7 +37,7 @@ def type_words(question: str) -> list:
         w = m.group(1)
         before = q[:m.start()].split()
         prev = before[-1].lower() if before else ""
-        if len(w) < 3 or w.endswith("s") or w in FUNCTION_WORDS or prev in ("which", "what", "whose"):
+        if len(w) < 3 or w.endswith("s") or w in FUNCTION_WORDS or prev not in TYPE_LEADERS:
             continue
         out.append(w)
     return list(dict.fromkeys(out))
