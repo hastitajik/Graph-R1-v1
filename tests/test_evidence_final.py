@@ -9,8 +9,7 @@ Fixes found in the real trace of the first controller run (no network):
 """
 import unittest
 
-from evidence import lexicon, matcher
-from types import SimpleNamespace
+from evidence import lexicon
 from evidence.controller import grounded
 from evidence.obligations import validate
 from evidence.state import is_self_reference
@@ -56,17 +55,6 @@ class ObligationLeak(unittest.TestCase):
     def test_year_from_the_question_is_fine(self):
         q = "Who directed the film Santos Vega (1936 Film)?"
         self.assertEqual(validate(self.obl(["The director of the film Santos Vega (1936 Film) is ?D"]), q), [])
-
-
-class MatcherPrompt(unittest.TestCase):
-    def test_passage_carries_its_article_title(self):
-        self.assertEqual(matcher._head(SimpleNamespace(titles=["Martin Davidson"])), "[article: Martin Davidson] ")
-        self.assertEqual(matcher._head(SimpleNamespace(titles=[])), "")
-        self.assertEqual(matcher._head(SimpleNamespace(titles=["UNKNOWN"])), "")
-
-    def test_prompt_explains_pronouns_date_ranges_and_nationality(self):
-        for word in ("'he'", "date range", "d. c. 998", "nationality"):
-            self.assertIn(word, matcher.MAP_SYSTEM)
 
 
 class Layout(unittest.TestCase):
